@@ -94,7 +94,7 @@ docker compose start redis
 3. **Frontend CI** — Node 22, `npm ci`, `npm run lint`, `tsc -b && vite build`, advisory `npm audit`.
 4. **SonarQube Cloud** — static analysis + Python coverage report.
 5. **Docker Build + Trivy + GHCR** — builds both images, scans for `HIGH`/`CRITICAL` CVEs with Trivy, pushes immutable `sha-<short>` tags to GHCR (never pushes on PRs).
-6. **CD Pipeline** (`.github/workflows/cd.yml`) — `develop` → `dev`, `main` → `staging` → `prod` (**manual approval gate** via GitHub Environment Required Reviewers), plus one-click `workflow_dispatch` **rollback** (`kubectl rollout undo`).
+6. **CD Pipeline** (`.github/workflows/cd.yml`) — successful `main` builds auto-deploy to `dev` on a self-hosted runner; staging/prod and rollback are manual, with a **manual approval gate** for prod.
 
 ---
 

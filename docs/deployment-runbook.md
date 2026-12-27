@@ -6,7 +6,7 @@ This runbook walks through deploying Mchina end-to-end on a low-cost Azure VM (K
 
 ## 1. Prerequisites
 
-- GitHub repository pushed to `origin` (`https://github.com/Omarrmanjiro/Mchina`)
+- GitHub repository pushed to `origin` (`https://github.com/omar-rahmounii/Mchina`)
 - Tools on your workstation (or WSL2/Ubuntu): `git`, `docker`, `kubectl`, `terraform >= 1.10`, `ansible`
 - Azure account with a usable subscription and a budget of roughly USD 100
 - Azure CLI: `az login` and `az account set --subscription <subscription-id>`
@@ -22,10 +22,15 @@ This runbook walks through deploying Mchina end-to-end on a low-cost Azure VM (K
    - On `prod`, enable **Required reviewers** and add yourself (enforces manual approval before production deployment).
 2. **Secrets** (*Settings → Secrets and variables → Actions → Secrets*):
    - `SONAR_TOKEN` — token from SonarQube Cloud (if using SonarQube Cloud).
-   - `KUBE_CONFIG_DATA` — base64-encoded K3s kubeconfig (added after Step 4 below).
-3. **Variables** (*Settings → Secrets and variables → Actions → Variables*):
-   - `ENABLE_K8S_DEPLOY` — set to `true` only after the cluster and namespaces are ready.
-4. **Package visibility**:
+   - No kubeconfig secret is needed: deployment jobs run on the self-hosted runner on the K3s VM.
+3. **Self-hosted runner**:
+   - In *Settings → Actions → Runners*, add a Linux x64 self-hosted runner for this repository.
+   - Install and start it on the Azure VM as the same Linux user Ansible uses (default `azureuser`), so it can read `/home/azureuser/.kube/config`.
+   - Keep CI/test jobs on GitHub-hosted runners; only the CD deployment jobs use the self-hosted runner. Do not run pull-request jobs on this runner.
+4. **Environment variable** (*Settings → Environments → dev → Environment variables*):
+   - Set `ENABLE_K8S_DEPLOY` to `true` after the runner and cluster are ready.
+   - Configure this variable separately in `staging` or `prod` only when enabling those deployments.
+5. **Package visibility**:
    - After the first push to `main` builds GHCR images, check *Packages* in GitHub and either make the two images public or create an `imagePullSecret` in each K8s namespace (`dev`, `staging`, `prod`).
 
 ---
@@ -89,12 +94,7 @@ kubectl get nodes
 kubectl get namespaces
 ```
 
-Encode kubeconfig for GitHub Actions `KUBE_CONFIG_DATA`:
-```bash
-base64 -w 0 infra/ansible/kubeconfig.yaml
-```
-
-> **Firewall note for GitHub Actions:** GitHub-hosted runners use dynamic IPs. Keep `6443` restricted to your `admin_cidr`, or run a lightweight self-hosted GitHub Actions runner on the Azure VM for deployments.
+The self-hosted runner uses the kubeconfig already installed in its Linux user's `~/.kube/config`. Keep K3s API port `6443` restricted to `admin_cidr`; do not open it to the internet for GitHub-hosted runners.
 
 ---
 

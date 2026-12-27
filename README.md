@@ -134,7 +134,7 @@ kubectl kustomize k8s/monitoring
 ## CI/CD, Infrastructure, and Observability
 
 - **CI Pipeline** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): Gitleaks → Ruff & Pytest (coverage XML) + ESLint & Vite Build → SonarQube Cloud (when `SONAR_TOKEN` is set) → Docker build + Trivy (`HIGH`/`CRITICAL`) → push immutable `sha-<short>` tags to GHCR.
-- **CD & Rollback Pipeline** ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)): `develop` → `dev`, `main` → `staging` → `prod` (manual approval via GitHub Environment Required Reviewers), plus manual `workflow_dispatch` rollback (`kubectl rollout undo`).
+- **CD & Rollback Pipeline** ([`.github/workflows/cd.yml`](.github/workflows/cd.yml)): successful `main` builds auto-deploy to `dev` using a self-hosted runner; staging/prod are dispatched manually, with required reviewer approval for prod. Rollback is also manual.
 - **Observability Stack** ([`k8s/monitoring/`](k8s/monitoring/)):
   - **Metrics:** FastAPI `/metrics` (`prometheus-fastapi-instrumentator`) scraped by **Prometheus** across `dev`, `staging`, and `prod`.
   - **Logs:** **Grafana Alloy** collects pod logs via the Kubernetes API (no privileged `hostPath` mounts) and pushes to **Loki** (`tsdb` / `v13`, 7-day retention).
