@@ -12,7 +12,7 @@ env/
 *.db
 *.sqlite3
 *.osm.pbf
-
+actions-runner/
 # Docker Compose local overrides
 docker-compose.override.yml
 
