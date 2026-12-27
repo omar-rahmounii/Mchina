@@ -1,5 +1,8 @@
-from data.cities import cities
 import math
+
+from data.cities import cities
+
+
 #2 radius of the sphere arcsin( sqrt(sin^2((lat2-lat1)/2) + cos(lat1)*cos(lat2)*sin^2((lon2-lon1)/2)) )
 def heuristic(city1, city2):
     lat1 = math.radians(cities[city1].lat)

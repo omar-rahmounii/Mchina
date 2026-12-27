@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alerts
+  labels:
+    app.kubernetes.io/part-of: mchina-monitoring
+data:
+  mchina-alerts.yml: |
+    groups:
+      - name: mchina.rules
+        interval: 30s
+        rules:
+          - alert: MchinaBackendDown
+            expr: up{job="mchina-backend"} == 0
+            for: 1m
+            labels:
+              severity: critical
+              service: mchina-backend
+            annotations:
+              summary: "Mchina backend target is down ({{ $labels.namespace }}/{{ $labels.pod }})"
+              description: "Prometheus cannot scrape /metrics from {{ $labels.pod }} in namespace {{ $labels.namespace }} for more than 1 minute."
+
+          - alert: MchinaHighHttp5xxRate
+            expr: |
+              (
+                sum by (namespace) (rate(http_requests_total{job="mchina-backend", status=~"5.."}[5m]))
+                /
+                clamp_min(sum by (namespace) (rate(http_requests_total{job="mchina-backend"}[5m])), 0.001)
+              ) > 0.05
+            for: 2m
+            labels:
+              severity: warning
+              service: mchina-backend
+            annotations:
+              summary: "High HTTP 5xx error rate in {{ $labels.namespace }}"
+              description: "HTTP 5xx errors exceed 5% of requests in namespace {{ $labels.namespace }} over the last 5 minutes (current: {{ $value | humanizePercentage }})."
+
+          - alert: MchinaHighCpuUsage
+            expr: rate(process_cpu_seconds_total{job="mchina-backend"}[5m]) > 0.80
+            for: 5m
+            labels:
+              severity: warning
+              service: mchina-backend
+            annotations:
+              summary: "High CPU usage on Mchina backend ({{ $labels.namespace }}/{{ $labels.pod }})"
+              description: "Backend pod {{ $labels.pod }} in {{ $labels.namespace }} is using more than 80% of a CPU core for 5 minutes (current: {{ $value | printf \"%.2f\" }} cores)."
+
+          - alert: MchinaHighMemoryUsage
+            expr: process_resident_memory_bytes{job="mchina-backend"} > 320 * 1024 * 1024
+            for: 5m
+            labels:
+              severity: warning
+              service: mchina-backend
+            annotations:
+              summary: "High memory usage on Mchina backend ({{ $labels.namespace }}/{{ $labels.pod }})"
+              description: "Backend pod {{ $labels.pod }} in {{ $labels.namespace }} exceeds 320 MiB RSS for 5 minutes (current: {{ $value | humanize1024 }}B)."

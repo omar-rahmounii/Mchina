@@ -1,0 +1,15 @@
+title = "Mchina Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+# Scoped allowlist for two pre-DevOps historical commits whose hardcoded values
+# were removed from HEAD in Milestones 2 and 4.
+# IMPORTANT: Rotate any previously used local/shared passwords before production deployment.
+# All new commits and PRs are scanned with full default Gitleaks rules.
+[allowlist]
+description = "Ignore legacy pre-DevOps secrets already removed from HEAD (history preserved)"
+commits = [
+  "15f6f7af93f4371002d00300b181a0c7b72d188f",
+  "1bec7e7d9e133d18634ee7bc9648508e32d4bfad",
+]

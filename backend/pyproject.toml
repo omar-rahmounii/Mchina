@@ -1,0 +1,16 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = ["venv", "__pycache__", ".pytest_cache", ".ruff_cache", "tests/performance"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = [
+    "B008",   # FastAPI uses Depends(...) in parameter defaults by design
+    "E501",   # Line length handled pragmatically in existing code
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

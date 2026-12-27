@@ -1,0 +1,24 @@
+# Local virtual environments and caches
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Environment files / secrets (never bake into images)
+.env
+.env.*
+!.env.example
+
+# Tests and dev-only files
+tests/
+requirements-dev.txt
+perf_results.json
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.log

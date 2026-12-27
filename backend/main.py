@@ -1,105 +1,173 @@
-import os 
 import asyncio
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, status, Request, Response, BackgroundTasks
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from fastapi.middleware.cors import CORSMiddleware
 import json
+import logging
+import sys
 import time
-import redis as redis_lib
-from utils.redis_client import get_redis
-from sqlalchemy.orm import Session
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
-from typing import List, Optional
+
+import redis as redis_lib
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from jose import JWTError, jwt
+from prometheus_fastapi_instrumentator import Instrumentator
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
-# --- Imports Base de données & Modèles SQLAlchemy ---
-from database import engine, Base, get_db, ensure_schema, SessionLocal
-from models.users import User
-from models.search import Search
-
-# --- Imports Schémas Pydantic (DTOs) ---
-from models.schemas import UserCreate, UserUpdate, UserResponse, SearchCreate, MatchResponse, PublicSearchResponse, AdminUserUpdate
-from models.path import PathRequest, PathResponse
+from algorithms.astar import astar
+from config import settings
 
 # --- Imports Logique Métier ---
 from data.cities import cities
-from algorithms.astar import astar
-from utils.auth import verify_password, get_password_hash, create_access_token
 
-from config import settings
-# 1. Création des tables dans PostgreSQL
-Base.metadata.create_all(bind=engine)
-ensure_schema()
+# --- Imports Base de données & Modèles SQLAlchemy ---
+from database import Base, SessionLocal, engine, ensure_schema, get_db
+from models.path import PathRequest
+
+# --- Imports Schémas Pydantic (DTOs) ---
+from models.schemas import (
+    AdminUserUpdate,
+    MatchResponse,
+    PublicSearchResponse,
+    SearchCreate,
+    UserCreate,
+    UserResponse,
+    UserUpdate,
+)
+from models.search import Search
+from models.users import User
+from utils.auth import create_access_token, get_password_hash, verify_password
+from utils.redis_client import get_redis
+
+# --- Logging configuration (stdout for container log collectors like Alloy/Loki) ---
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    stream=sys.stdout,
+)
+logger = logging.getLogger("mchina.api")
+
 
 # --- Tâches d'arrière-plan & Initialisation ---
 
+def init_db_with_retry():
+    """Initialize database tables with retry/backoff for container startup ordering."""
+    retries = max(1, settings.DB_CONNECT_RETRIES)
+    delay = max(0.0, settings.DB_CONNECT_RETRY_DELAY)
+    for attempt in range(1, retries + 1):
+        try:
+            Base.metadata.create_all(bind=engine)
+            ensure_schema()
+            logger.info("Database schema initialized successfully.")
+            return
+        except Exception as exc:
+            if attempt == retries:
+                logger.error("Database initialization failed after %d attempts: %s", retries, exc)
+                raise
+            logger.warning(
+                "Database not ready (attempt %d/%d): %s. Retrying in %.1fs...",
+                attempt,
+                retries,
+                exc,
+                delay,
+            )
+            time.sleep(delay)
+
+
 async def purge_old_searches_loop():
     while True:
+        db = None
         try:
             db = SessionLocal()
             one_week_ago = datetime.utcnow() - timedelta(days=7)
             deleted_count = db.query(Search).filter(Search.created_at < one_week_ago).delete()
             if deleted_count > 0:
                 db.commit()
-                print(f"Purged {deleted_count} searches older than 1 week.")
-            db.close()
+                logger.info("Purged %d searches older than 1 week.", deleted_count)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            print(f"Error purging old searches: {e}")
-        await asyncio.sleep(86400) # Sleep for 24 hours
+            logger.error("Error purging old searches: %s", e)
+        finally:
+            if db is not None:
+                db.close()
+        await asyncio.sleep(86400)  # Sleep for 24 hours
+
 
 def seed_admin():
+    admin_email = settings.ADMIN_EMAIL
+    admin_password = settings.ADMIN_PASSWORD
+    if not admin_email or not admin_password:
+        logger.info("Skipping automatic admin seed: ADMIN_EMAIL or ADMIN_PASSWORD not configured.")
+        return
+
     db = SessionLocal()
     try:
-        admin_email = "admin@mchina.com"
         admin = db.query(User).filter(User.email == admin_email).first()
         if not admin:
             admin = User(
                 email=admin_email,
-                hashed_password=get_password_hash("admin2026"),
+                hashed_password=get_password_hash(admin_password),
                 full_name="System Admin",
                 first_name="System",
                 last_name="Admin",
                 phone="+212600000000",
                 is_pro=True,
-                is_admin=True
+                is_admin=True,
             )
             db.add(admin)
             db.commit()
-            print("Seeded admin account successfully.")
+            logger.info("Seeded admin account successfully for %s.", admin_email)
     except Exception as e:
-        print(f"Error seeding admin: {e}")
+        logger.error("Error seeding admin: %s", e)
     finally:
         db.close()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    init_db_with_retry()
     seed_admin()
-    purge_task = asyncio.create_task(purge_old_searches_loop())
+    purge_task = None
+    if settings.ENABLE_BACKGROUND_TASKS:
+        purge_task = asyncio.create_task(purge_old_searches_loop())
+        logger.info("Background purge task started.")
+    else:
+        logger.info("Background tasks disabled via ENABLE_BACKGROUND_TASKS=false.")
     yield
     # Shutdown
-    purge_task.cancel()
+    if purge_task is not None:
+        purge_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await purge_task
+    logger.info("Mchina API shutdown complete.")
+
 
 # 2. Initialisation de l'API
 app = FastAPI(title="Mchina API", lifespan=lifespan)
+
+# Prometheus metrics endpoint (/metrics) for scraping by Prometheus
+Instrumentator(
+    should_group_status_codes=False,
+    excluded_handlers=["/health", "/ready", "/metrics"],
+).instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
 
 # ==========================================
 # CONFIGURATION ENVIRONNEMENT
 # ==========================================
-# ENV doit être "production" une fois déployé en HTTPS.
-# En local (dev), laisser ENV=development (ou ne rien définir).
-ENV = os.environ.get("ENV", "development")
-IS_PRODUCTION = ENV == "production"
+ENV = settings.ENV
+IS_PRODUCTION = settings.is_production
 
 # Durée de vie du cookie (en minutes). Doit correspondre à l'expiration du JWT
 # définie dans utils/auth.py (create_access_token).
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
-# Origines autorisées pour le frontend. En dev, ajuste le port si besoin
-# (ex: http://localhost:5173 pour Vite, http://localhost:3000 pour Next/CRA).
-ALLOWED_ORIGINS = settings.ALLOWED_ORIGINS.split(",")
+# Origines autorisées pour le frontend (comma-separated, whitespace trimmed).
+ALLOWED_ORIGINS = settings.allowed_origins_list
 
 # 3. Configuration CORS
 # IMPORTANT: avec allow_credentials=True, on ne peut PAS utiliser "*" comme
@@ -123,7 +191,7 @@ class OAuth2PasswordBearerWithCookie(OAuth2PasswordBearer):
     httpOnly 'access_token' en priorité, puis retombe sur le header
     'Authorization: Bearer <token>' si présent (utile pour Swagger/tests).
     """
-    async def __call__(self, request: Request) -> Optional[str]:
+    async def __call__(self, request: Request) -> str | None:
         token = request.cookies.get("access_token")
         if token:
             return token
@@ -136,7 +204,7 @@ class OAuth2PasswordBearerWithCookie(OAuth2PasswordBearer):
 oauth2_scheme = OAuth2PasswordBearerWithCookie(tokenUrl="login")
 
 
-def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+def get_current_user(token: str | None = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -153,16 +221,21 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
         email: str = payload.get("sub")
         if email is None:
             raise credentials_exception
-    except JWTError:
-        raise credentials_exception
+    except JWTError as exc:
+        raise credentials_exception from exc
     t1 = time.time()
 
     user = db.query(User).filter(User.email == email).first()
     t2 = time.time()
     
-    # Log auth timing (only if it took some time, to reduce extreme spam, but here we log if > 1ms)
+    # Log auth timing at debug level to avoid log noise in production
     if (t2 - t0) * 1000 > 1:
-        print(f"[TIMING] Auth -> JWT Decode: {(t1-t0)*1000:.2f}ms | DB Lookup: {(t2-t1)*1000:.2f}ms | Total Auth: {(t2-t0)*1000:.2f}ms")
+        logger.debug(
+            "[TIMING] Auth -> JWT Decode: %.2fms | DB Lookup: %.2fms | Total Auth: %.2fms",
+            (t1 - t0) * 1000,
+            (t2 - t1) * 1000,
+            (t2 - t0) * 1000,
+        )
 
     if user is None:
         raise credentials_exception
@@ -310,6 +383,39 @@ def root():
     return {"message": "Mchina API is working!"}
 
 
+@app.get("/health", tags=["Health"])
+def health():
+    """Liveness probe: verifies the API process is running."""
+    return {"status": "ok"}
+
+
+@app.get("/ready", tags=["Health"])
+def ready(db: Session = Depends(get_db)):
+    """
+    Readiness probe:
+    - PostgreSQL is a hard dependency (returns 503 if unavailable).
+    - Redis is a soft dependency (reports 'degraded' because /public-searches falls back to DB).
+    """
+    try:
+        db.execute(text("SELECT 1"))
+        db_status = "connected"
+    except Exception as exc:
+        logger.error("Readiness check failed — database unreachable: %s", exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "not_ready", "database": "unreachable", "redis": "unknown"},
+        )
+
+    try:
+        get_redis().ping()
+        redis_status = "connected"
+    except redis_lib.RedisError as exc:
+        logger.warning("Readiness check — Redis degraded: %s", exc)
+        redis_status = "degraded"
+
+    return {"status": "ready", "database": db_status, "redis": redis_status}
+
+
 @app.get("/cities")
 def get_cities():
     """Retourne la liste des villes disponibles."""
@@ -336,7 +442,7 @@ def get_path(request: PathRequest, current_user: User = Depends(get_current_user
     }
 
 
-@app.post("/search", response_model=List[MatchResponse])
+@app.post("/search", response_model=list[MatchResponse])
 def save_search_and_match(
     search_data: SearchCreate,
     db: Session = Depends(get_db),
@@ -396,6 +502,7 @@ def save_search_and_match(
 
 def refresh_public_searches_cache(window: str):
     """Background task to fetch public searches and update Redis."""
+    db = None
     try:
         db = SessionLocal()
         now = datetime.utcnow()
@@ -432,27 +539,26 @@ def refresh_public_searches_cache(window: str):
                     "user_phone": getattr(s.user, "phone", None),
                 }
             )
-        
+
         # Cache for 24 hours (86400 seconds)
         cache_data = {
             "timestamp": time.time(),
-            "data": out
+            "data": out,
         }
         redis_client = get_redis()
         redis_client.setex(f"public_searches:{window}", 86400, json.dumps(cache_data))
         redis_client.delete(f"lock:refresh_public_searches:{window}")
     except Exception as e:
-        print(f"Error refreshing cache for {window}: {e}")
+        logger.error("Error refreshing cache for %s: %s", window, e)
         # Make sure to clear the lock on error so it can be retried
-        try:
+        with suppress(redis_lib.RedisError):
             get_redis().delete(f"lock:refresh_public_searches:{window}")
-        except:
-            pass
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
-@app.get("/public-searches", response_model=List[PublicSearchResponse])
+@app.get("/public-searches", response_model=list[PublicSearchResponse])
 def list_public_searches(
     background_tasks: BackgroundTasks,
     window: str = "1h",
@@ -486,14 +592,17 @@ def list_public_searches(
 
                 # Logical TTL: 1 minute (60 seconds)
                 if time.time() - cached_time > 60:
-                    # Data is logically stale, trigger background refresh
+                    # Data is logically stale, acquire atomic lock with TTL and trigger background refresh
                     lock_key = f"lock:refresh_public_searches:{window}"
-                    if redis_client.setnx(lock_key, "1"):
-                        redis_client.expire(lock_key, 60)  # Protect against zombie locks
+                    if redis_client.set(lock_key, "1", nx=True, ex=60):
                         background_tasks.add_task(refresh_public_searches_cache, window)
 
                 t_end = time.time()
-                print(f"[TIMING] Endpoint -> Redis Read: {(t_redis_get-t_endpoint_start)*1000:.2f}ms | Endpoint Total: {(t_end-t_endpoint_start)*1000:.2f}ms")
+                logger.debug(
+                    "[TIMING] Endpoint -> Redis Read: %.2fms | Endpoint Total: %.2fms",
+                    (t_redis_get - t_endpoint_start) * 1000,
+                    (t_end - t_endpoint_start) * 1000,
+                )
                 return data
             except json.JSONDecodeError:
                 # Cache corrupted, fall through to synchronous refresh
@@ -514,7 +623,7 @@ def list_public_searches(
         # Gracefully fall back to a direct synchronous DB query so the
         # endpoint keeps serving data instead of returning a 500 error.
         # ---------------------------------------------------------------
-        print(f"[WARNING] Redis unavailable, falling back to DB: {e}")
+        logger.warning("Redis unavailable, falling back to DB: %s", e)
         now = datetime.utcnow()
         if window == "1h":
             since = now - timedelta(hours=1)
@@ -561,7 +670,7 @@ def get_current_admin_user(current_user: User = Depends(get_current_user)):
         )
     return current_user
 
-@app.get("/admin/users", response_model=List[UserResponse])
+@app.get("/admin/users", response_model=list[UserResponse])
 def get_all_users(
     db: Session = Depends(get_db),
     current_admin: User = Depends(get_current_admin_user)

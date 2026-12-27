@@ -133,7 +133,7 @@ def print_separator(title):
 
 def print_report(results):
     print("\n" + "=" * 90)
-    print(f"  FINAL COMPARISON TABLE")
+    print("  FINAL COMPARISON TABLE")
     print("=" * 90)
     phases  = ["Baseline", "Cold Cache", "Warm Cache", "Stale Cache", "Stampede", "Redis Down"]
     metrics = ["Avg Latency ms", "p50 ms", "p95 ms", "p99 ms", "RPS", "Error Rate"]
@@ -377,7 +377,7 @@ EXAMPLE:
                         help="Which phase to run")
     parser.add_argument("--base-url",    default="http://127.0.0.1:8000")
     parser.add_argument("--redis-url",   default="redis://127.0.0.1:6379/0")
-    parser.add_argument("--db-url",      default="postgresql://postgres:Omarr.2002@127.0.0.1:5432/mchina_db")
+    parser.add_argument("--db-url",      default=os.environ.get("DATABASE_URL", ""))
     parser.add_argument("--concurrent",  type=int, default=50,  help="Concurrent workers (default: 50)")
     parser.add_argument("--duration",    type=int, default=10,  help="Spread duration in seconds (default: 10)")
     args = parser.parse_args()

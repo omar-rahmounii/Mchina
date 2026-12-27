@@ -1,0 +1,10 @@
+---
+- name: Prepare Azure VM and install single-node K3s for Mchina
+  hosts: k3s_nodes
+  become: true
+
+  roles:
+    - role: common
+      tags: [common]
+    - role: k3s
+      tags: [k3s]

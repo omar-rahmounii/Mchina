@@ -1,0 +1,184 @@
+name: CD Pipeline
+
+on:
+  workflow_run:
+    workflows: ["CI Pipeline"]
+    types: [completed]
+    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Operation to perform"
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - rollback
+      target_env:
+        description: "Target Kubernetes environment / namespace"
+        type: choice
+        required: true
+        default: dev
+        options:
+          - dev
+          - staging
+          - prod
+      image_tag:
+        description: "Immutable image tag to deploy (e.g. sha-5102563 or main)"
+        type: string
+        required: false
+        default: "latest"
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  resolve-context:
+    name: Resolve Deployment Context
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    outputs:
+      action: ${{ steps.ctx.outputs.action }}
+      deploy_dev: ${{ steps.ctx.outputs.deploy_dev }}
+      deploy_staging: ${{ steps.ctx.outputs.deploy_staging }}
+      deploy_prod: ${{ steps.ctx.outputs.deploy_prod }}
+      rollback_env: ${{ steps.ctx.outputs.rollback_env }}
+      image_tag: ${{ steps.ctx.outputs.image_tag }}
+      repo_lower: ${{ steps.ctx.outputs.repo_lower }}
+    steps:
+      - id: ctx
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "action=${{ inputs.action }}" >> "$GITHUB_OUTPUT"
+            echo "image_tag=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+            echo "rollback_env=${{ inputs.target_env }}" >> "$GITHUB_OUTPUT"
+            echo "deploy_dev=$([ '${{ inputs.action }}' = 'deploy' ] && [ '${{ inputs.target_env }}' = 'dev' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "deploy_staging=$([ '${{ inputs.action }}' = 'deploy' ] && [ '${{ inputs.target_env }}' = 'staging' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "deploy_prod=$([ '${{ inputs.action }}' = 'deploy' ] && [ '${{ inputs.target_env }}' = 'prod' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          else
+            SHORT_SHA=$(echo "${{ github.event.workflow_run.head_sha }}" | cut -c1-7)
+            BRANCH="${{ github.event.workflow_run.head_branch }}"
+            echo "action=deploy" >> "$GITHUB_OUTPUT"
+            echo "image_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "rollback_env=" >> "$GITHUB_OUTPUT"
+            echo "deploy_dev=$([ '$BRANCH' = 'develop' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "deploy_staging=$([ '$BRANCH' = 'main' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "deploy_prod=$([ '$BRANCH' = 'main' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-dev:
+    name: Deploy to dev
+    runs-on: ubuntu-latest
+    needs: resolve-context
+    if: needs.resolve-context.outputs.deploy_dev == 'true'
+    environment: dev
+    steps:
+      - name: Deploy images to K3s (dev)
+        env:
+          ENABLE_K8S_DEPLOY: ${{ vars.ENABLE_K8S_DEPLOY }}
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+          IMAGE_TAG: ${{ needs.resolve-context.outputs.image_tag }}
+          REPO_LOWER: ${{ needs.resolve-context.outputs.repo_lower }}
+        run: |
+          if [ "$ENABLE_K8S_DEPLOY" != "true" ] || [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "K3s deployment not yet enabled (set ENABLE_K8S_DEPLOY=true and KUBE_CONFIG_DATA secret after Milestones 5-6)."
+            exit 0
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl set image deployment/mchina-backend backend="${REGISTRY}/${REPO_LOWER}-backend:${IMAGE_TAG}" -n dev
+          kubectl set image deployment/mchina-frontend frontend="${REGISTRY}/${REPO_LOWER}-frontend:${IMAGE_TAG}" -n dev
+          kubectl rollout status deployment/mchina-backend -n dev --timeout=120s
+          kubectl rollout status deployment/mchina-frontend -n dev --timeout=120s
+
+  deploy-staging:
+    name: Deploy to staging
+    runs-on: ubuntu-latest
+    needs: resolve-context
+    if: needs.resolve-context.outputs.deploy_staging == 'true'
+    environment: staging
+    steps:
+      - name: Deploy images to K3s (staging)
+        env:
+          ENABLE_K8S_DEPLOY: ${{ vars.ENABLE_K8S_DEPLOY }}
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+          IMAGE_TAG: ${{ needs.resolve-context.outputs.image_tag }}
+          REPO_LOWER: ${{ needs.resolve-context.outputs.repo_lower }}
+        run: |
+          if [ "$ENABLE_K8S_DEPLOY" != "true" ] || [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "K3s deployment not yet enabled (set ENABLE_K8S_DEPLOY=true and KUBE_CONFIG_DATA secret after Milestones 5-6)."
+            exit 0
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl set image deployment/mchina-backend backend="${REGISTRY}/${REPO_LOWER}-backend:${IMAGE_TAG}" -n staging
+          kubectl set image deployment/mchina-frontend frontend="${REGISTRY}/${REPO_LOWER}-frontend:${IMAGE_TAG}" -n staging
+          kubectl rollout status deployment/mchina-backend -n staging --timeout=120s
+          kubectl rollout status deployment/mchina-frontend -n staging --timeout=120s
+
+  deploy-prod:
+    name: Deploy to prod (manual approval)
+    runs-on: ubuntu-latest
+    needs: [resolve-context, deploy-staging]
+    if: >-
+      always() &&
+      needs.resolve-context.outputs.deploy_prod == 'true' &&
+      (needs.deploy-staging.result == 'success' || needs.deploy-staging.result == 'skipped')
+    # Configure Required Reviewers on the "prod" GitHub Environment for manual approval
+    environment: prod
+    steps:
+      - name: Deploy images to K3s (prod)
+        env:
+          ENABLE_K8S_DEPLOY: ${{ vars.ENABLE_K8S_DEPLOY }}
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+          IMAGE_TAG: ${{ needs.resolve-context.outputs.image_tag }}
+          REPO_LOWER: ${{ needs.resolve-context.outputs.repo_lower }}
+        run: |
+          if [ "$ENABLE_K8S_DEPLOY" != "true" ] || [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "K3s deployment not yet enabled (set ENABLE_K8S_DEPLOY=true and KUBE_CONFIG_DATA secret after Milestones 5-6)."
+            exit 0
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl set image deployment/mchina-backend backend="${REGISTRY}/${REPO_LOWER}-backend:${IMAGE_TAG}" -n prod
+          kubectl set image deployment/mchina-frontend frontend="${REGISTRY}/${REPO_LOWER}-frontend:${IMAGE_TAG}" -n prod
+          kubectl rollout status deployment/mchina-backend -n prod --timeout=180s
+          kubectl rollout status deployment/mchina-frontend -n prod --timeout=180s
+
+  rollback:
+    name: Rollback (${{ needs.resolve-context.outputs.rollback_env }})
+    runs-on: ubuntu-latest
+    needs: resolve-context
+    if: needs.resolve-context.outputs.action == 'rollback'
+    environment: ${{ needs.resolve-context.outputs.rollback_env }}
+    steps:
+      - name: Roll back K3s deployments
+        env:
+          ENABLE_K8S_DEPLOY: ${{ vars.ENABLE_K8S_DEPLOY }}
+          KUBE_CONFIG_DATA: ${{ secrets.KUBE_CONFIG_DATA }}
+          TARGET_ENV: ${{ needs.resolve-context.outputs.rollback_env }}
+        run: |
+          if [ "$ENABLE_K8S_DEPLOY" != "true" ] || [ -z "$KUBE_CONFIG_DATA" ]; then
+            echo "K3s rollback not yet enabled (set ENABLE_K8S_DEPLOY=true and KUBE_CONFIG_DATA secret after Milestones 5-6)."
+            exit 1
+          fi
+          mkdir -p "$HOME/.kube"
+          echo "$KUBE_CONFIG_DATA" | base64 -d > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+          kubectl rollout undo deployment/mchina-backend -n "$TARGET_ENV"
+          kubectl rollout undo deployment/mchina-frontend -n "$TARGET_ENV"
+          kubectl rollout status deployment/mchina-backend -n "$TARGET_ENV" --timeout=180s
+          kubectl rollout status deployment/mchina-frontend -n "$TARGET_ENV" --timeout=180s

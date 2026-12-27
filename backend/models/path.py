@@ -1,6 +1,6 @@
-from typing import List
 
 from pydantic import BaseModel
+
 
 class City(BaseModel):
     name: str
@@ -17,6 +17,6 @@ class PathRequest(BaseModel):
 class PathResponse(BaseModel):
     start: str
     goal: str
-    path: List[str]
+    path: list[str]
     distance: float
-    visited: List[str]
+    visited: list[str]

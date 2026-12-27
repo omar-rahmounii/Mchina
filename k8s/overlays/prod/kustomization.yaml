@@ -1,0 +1,73 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: prod
+
+resources:
+  - ../../base
+
+images:
+  - name: ghcr.io/omar-rahmounii/mchina-backend
+    newTag: main
+  - name: ghcr.io/omar-rahmounii/mchina-frontend
+    newTag: main
+
+patches:
+  - target:
+      kind: ConfigMap
+      name: mchina-config
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: mchina-config
+      data:
+        # Note: ENV=production sets Secure=True on auth cookies, so serve prod over HTTPS.
+        # For HTTP-only demo environments, temporarily set ENV to "staging".
+        ENV: "production"
+        ALLOWED_ORIGINS: "https://mchina.example.com"
+  - target:
+      kind: Ingress
+      name: mchina-ingress
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: mchina.example.com
+  - target:
+      kind: Deployment
+      name: mchina-backend
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mchina-backend
+      spec:
+        replicas: 2
+        template:
+          spec:
+            containers:
+              - name: backend
+                resources:
+                  requests:
+                    cpu: 150m
+                    memory: 192Mi
+                  limits:
+                    cpu: 750m
+                    memory: 512Mi
+  - target:
+      kind: Deployment
+      name: mchina-frontend
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mchina-frontend
+      spec:
+        replicas: 2
+  - target:
+      kind: StatefulSet
+      name: mchina-postgres
+    patch: |-
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: 5Gi

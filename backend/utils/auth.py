@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import bcrypt
 from jose import jwt
+
 from config import settings
 
 SECRET_KEY = settings.SECRET_KEY

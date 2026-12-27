@@ -1,6 +1,8 @@
 import heapq
+
 from data.graph import graph
 from utils.heuristic import heuristic
+
 
 def astar(start, goal):
     # Priority queue to store the nodes to explore

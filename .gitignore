@@ -5,9 +5,29 @@ __pycache__/
 venv/
 env/
 .env
+.env.*
+!.env.example
+.pytest_cache/
+.ruff_cache/
 *.db
 *.sqlite3
 *.osm.pbf
+
+# Docker Compose local overrides
+docker-compose.override.yml
+
+# Terraform / Ansible / Kubernetes secrets and local state
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+infra/terraform/environments/*/backend.tf
+infra/ansible/inventory.ini
+infra/ansible/kubeconfig*.yaml
+kubeconfig*.yaml
+*.pem
+*.key
 
 # Node / Frontend
 node_modules/

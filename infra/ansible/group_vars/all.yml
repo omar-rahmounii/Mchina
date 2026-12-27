@@ -1,0 +1,15 @@
+# Pinned K3s version for reproducible cluster provisioning
+k3s_version: "v1.31.4+k3s1"
+k3s_namespaces:
+  - dev
+  - staging
+  - prod
+  - monitoring
+
+# Local path where rewritten kubeconfig is fetched (gitignored)
+fetch_kubeconfig: true
+local_kubeconfig_path: "{{ playbook_dir }}/../kubeconfig.yaml"
+
+# Swap is disabled by default for standard Kubernetes/K3s behavior.
+# Only enable if running on a very small VM with fail-swap-on=false.
+enable_swap: false

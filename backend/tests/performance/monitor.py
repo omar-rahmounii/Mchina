@@ -449,7 +449,7 @@ def parse_args():
     )
     parser.add_argument(
         "--db-url",
-        default="postgresql://postgres:Omarr.2002@localhost:5432/mchina_db",
+        default=os.environ.get("DATABASE_URL", ""),
         help="PostgreSQL connection URL",
     )
     parser.add_argument(

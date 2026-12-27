@@ -37,11 +37,9 @@ from __future__ import annotations
 import logging
 import os
 import random
-import time
 from typing import ClassVar
 
-from locust import HttpUser, between, constant, events, tag, task
-from locust.runners import MasterRunner, WorkerRunner
+from locust import HttpUser, between, events, tag, task
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -204,7 +202,7 @@ class _PublicSearchMixin:
                 if self._failure_tolerance > 0:
                     response.success()
                 else:
-                    response.failure(f"503 Service Unavailable")
+                    response.failure("503 Service Unavailable")
             elif response.status_code >= 400:
                 response.failure(f"HTTP {response.status_code}")
             else:

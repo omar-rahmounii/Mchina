@@ -1,0 +1,10 @@
+# Copy this file to backend.tf after creating an Azure Storage account and container.
+#
+# terraform {
+#   backend "azurerm" {
+#     resource_group_name  = "mchina-tfstate-rg"
+#     storage_account_name = "changemeuniquemchina"
+#     container_name       = "tfstate"
+#     key                  = "mchina.terraform.tfstate"
+#   }
+# }
