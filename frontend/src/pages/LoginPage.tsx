@@ -35,7 +35,7 @@ export function LoginPage() {
   return (
     <div className="page narrow">
       <div className="card text-center">
-        <h1 style={{ fontSize: '2rem' }}>Welcome back</h1>
+        <h1 style={{ fontSize: '2rem' }}>Welcome</h1>
         <p className="lede" style={{ margin: '0 auto' }}>Sign in to plan routes and find travel matches.</p>
         <form className="form" onSubmit={onSubmit} style={{ textAlign: 'left', marginTop: '2rem' }}>
           <label className="field">
