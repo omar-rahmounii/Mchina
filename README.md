@@ -15,7 +15,7 @@ flowchart LR
     GHA --> Sec["Gitleaks · Trivy · SonarQube Cloud"]
     GHA --> QA["Ruff · Pytest · ESLint · TSC · Vite Build"]
     GHA -->|Push immutable sha-* tags| GHCR["GitHub Container Registry (GHCR)"]
-    GHA -->|dev/staging auto · prod manual approval| K3s["Azure VM (Ubuntu 24.04 + K3s)"]
+    GHA -->|main auto to dev · staging/prod manual| K3s["Azure VM (Ubuntu 24.04 + K3s)"]
 
     subgraph AZ["Azure $100 Budget Deployment"]
         TF["Terraform (VNet, NSG, VM, Public IP, encrypted OS disk)"] --> K3s
@@ -38,7 +38,7 @@ flowchart LR
 - **One immutable frontend image:** React is built once with `VITE_API_URL=/api`. Unprivileged Nginx strips `/api/` and reverse-proxies to `BACKEND_URL`, so the exact same image promotes across `dev` → `staging` → `prod`.
 - **Graceful degradation:** Redis is a soft dependency. If Redis goes down, `GET /ready` stays `200` (`redis: "degraded"`) and `GET /public-searches` transparently falls back to PostgreSQL with bounded timeouts.
 - **Zero secrets in Git/images:** All runtime credentials come from `.env` (local) or Kubernetes `Secret` / GitHub Secrets (cloud). Legacy pre-DevOps commits are documented in `.gitleaks.toml` and scoped strictly by commit SHA.
-- **Cost-conscious cloud:** Single Azure VM (`Standard_B2s` recommended) running K3s with `local-path` PVCs and Azure Blob Storage for encrypted Terraform remote state.
+- **Cost-conscious cloud:** Single Azure VM running K3s with `local-path` PVCs. The current demo uses `Standard_B2as_v2`; Azure Blob remote state is documented as an optional backend but is not configured by default.
 
 ---
 
@@ -62,7 +62,7 @@ Mchina/
 │   └── src/                       # React 19 + TypeScript + Vite SPA
 ├── infra/
 │   ├── terraform/
-│   │   ├── modules/network/       # VPC, subnet, IGW, route table, least-privilege SG
+│   │   ├── modules/network/       # Azure VNet, subnet, and least-privilege NSG
 │   │   ├── modules/compute/       # Ubuntu 24.04 Azure VM, encrypted OS disk, static public IP
 │   │   └── environments/main/     # Root stack, backend.tf.example, terraform.tfvars.example
 │   └── ansible/

@@ -22,11 +22,14 @@ This runbook walks through deploying Mchina end-to-end on a low-cost Azure VM (K
    - On `prod`, enable **Required reviewers** and add yourself (enforces manual approval before production deployment).
 2. **Secrets** (*Settings → Secrets and variables → Actions → Secrets*):
    - `SONAR_TOKEN` — token from SonarQube Cloud (if using SonarQube Cloud).
-   - No kubeconfig secret is needed: deployment jobs run on the self-hosted runner on the K3s VM.
+   - No kubeconfig GitHub secret is used: deployment jobs read the kubeconfig from the self-hosted runner.
 3. **Self-hosted runner**:
-   - In *Settings → Actions → Runners*, add a Linux x64 self-hosted runner for this repository.
-   - Install and start it on the Azure VM as the same Linux user Ansible uses (default `azureuser`), so it can read `/home/azureuser/.kube/config`.
-   - Keep CI/test jobs on GitHub-hosted runners; only the CD deployment jobs use the self-hosted runner. Do not run pull-request jobs on this runner.
+   - The current demo runner is on the WSL2 workstation (`KesukiUrahara`), under Linux user `omar`; it is not on the Azure VM.
+   - Keep WSL and the runner process online for automatic deployment. CI/test jobs remain on GitHub-hosted runners.
+   - The workflow reads `/home/omar/.kube/config`. Create it from the Ansible-fetched kubeconfig in the project root:
+     `install -m 600 infra/ansible/kubeconfig.yaml ~/.kube/config`
+   - Verify the exact workflow path with `KUBECONFIG=/home/omar/.kube/config kubectl get nodes`.
+   - This kubeconfig currently grants cluster-admin access. Do not commit or share it; a dedicated least-privilege CI service account is preferable beyond the demo.
 4. **Environment variable** (*Settings → Environments → dev → Environment variables*):
    - Set `ENABLE_K8S_DEPLOY` to `true` after the runner and cluster are ready.
    - Configure this variable separately in `staging` or `prod` only when enabling those deployments.
@@ -94,7 +97,7 @@ kubectl get nodes
 kubectl get namespaces
 ```
 
-The self-hosted runner uses the kubeconfig already installed in its Linux user's `~/.kube/config`. Keep K3s API port `6443` restricted to `admin_cidr`; do not open it to the internet for GitHub-hosted runners.
+The self-hosted WSL runner uses the kubeconfig copied into its Linux user's `~/.kube/config`. Keep K3s API port `6443` restricted to `admin_cidr`; do not open it to the internet for GitHub-hosted runners.
 
 ---
 
